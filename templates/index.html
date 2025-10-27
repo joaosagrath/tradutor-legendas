@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Tradutor de Legendas</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <style>
+    :root { --bg:#181818; --bg2:#222; --panel:#262626; --text:#f0f0f0; --accent:#00ff9d; --muted:#888; }
+    * { box-sizing: border-box; }
+    html, body { height:100%; margin:0; background:var(--bg); color:var(--text); font-family:Consolas, monospace; overflow:hidden; }
+
+    .top-bar { display:flex; align-items:center; gap:.6rem; padding:.6rem; background:var(--bg2); border-bottom:1px solid #333; }
+    .brand { font-weight:700; letter-spacing:.5px; }
+
+    /* Alturas iguais */
+    .top-bar .btn, .top-bar .btn-group .btn { height:38px; display:flex; align-items:center; padding:0 12px; }
+    .btn-accent { background:var(--accent); color:#111; border:none; }
+    .btn-accent:hover { filter:brightness(.92); }
+
+    .dropzone { border:1px dashed #444; border-radius:10px; height:38px; padding:6px 10px; display:flex; align-items:center; justify-content:center; text-align:center; color:var(--muted); background:#1e1e1e; font-size:0.9rem; min-width:180px; }
+    .dropzone.dragover { border-color:var(--accent); color:var(--accent); }
+
+    .engine-switch { margin-left:auto; display:flex; align-items:center; }
+
+    /* 3 colunas */
+    #container { display:grid; grid-template-columns: 1fr 1fr 0.9fr; gap:.6rem; padding:.6rem; }
+    textarea { width:100%; height:100%; resize:none; background:var(--panel); color:#d7ffe8; padding:10px; font-size:14px; border:1px solid #333; line-height:1.45; overflow:auto; white-space:pre; }
+    .footer { padding:.5rem .75rem; color:var(--muted); border-top:1px solid #333; background:var(--bg2); display:flex; justify-content:space-between; align-items:center; }
+    .kbd { background:#111; border:1px solid #333; padding:2px 6px; border-radius:6px; color:#aaa; font-size:12px; }
+
+    /* Painel de logs (colorido) */
+    .logpane { width:100%; height:100%; background:var(--panel); border:1px solid #333; padding:10px; overflow:auto; white-space:pre-wrap; word-break:break-word; }
+    .log-line { padding:1px 0; }
+    .log-error   { color:#ff6b6b; } /* vermelho */
+    .log-warn    { color:#ffd166; } /* amarelo */
+    .log-success { color:#8dffb0; } /* verde */
+    .log-info    { color:#b7d1ff; } /* azul clarinho */
+
+    @media (max-width: 992px) { #container { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="top-bar">
+    <div class="brand">📝 Tradutor de Legendas</div>
+
+    <input type="file" id="fileInput" accept=".srt" class="d-none"/>
+    <label for="fileInput" id="btnFile" class="btn btn-outline-light">Legenda</label>
+
+    <div class="dropzone flex-grow-1" id="dropzone">Arraste o arquivo .srt aqui</div>
+
+    <button id="btnTraduzir" class="btn btn-accent">Traduzir (PT-BR)</button>
+    <button id="btnCancelar" class="btn btn-outline-light">Cancelar</button>
+    <button id="btnLimpar" class="btn btn-outline-light">Limpar</button>
+    <button id="btnBaixar" class="btn btn-success">Baixar .pob.srt</button>
+    <button id="btnFechar" class="btn btn-outline-danger">Fechar</button>
+
+    <div class="engine-switch">
+      <div class="btn-group btn-group-sm" role="group" aria-label="Switch de motor">
+        <button id="engineGoogle" type="button" class="btn btn-outline-info">Google</button>
+        <button id="engineDeepL"  type="button" class="btn btn-outline-success">DeepL</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="px-3 mt-2" id="progressWrap">
+    <div class="progress" role="progressbar" aria-label="Progresso de tradução" style="height:10px;">
+      <div id="progressBar" class="progress-bar" style="width:0%"></div>
+    </div>
+    <div id="progressText" class="small mt-1 text-secondary">Aguardando arquivo…</div>
+  </div>
+
+  <div id="container">
+    <!-- Original -->
+    <div class="d-flex flex-column">
+      <div class="d-flex justify-content-between align-items-center mb-1">
+        <span class="text-secondary">Original — <span id="charCount">0</span> caracteres</span>
+        <span class="kbd">Synced scroll</span>
+      </div>
+      <textarea id="original" readonly></textarea>
+    </div>
+
+    <!-- Traduzida -->
+    <div class="d-flex flex-column">
+      <div class="d-flex justify-content-between align-items-center mb-1">
+        <span class="text-secondary">Traduzida (PT-BR)</span>
+        <span class="kbd">Streaming</span>
+      </div>
+      <textarea id="traduzida" readonly></textarea>
+    </div>
+
+    <!-- Logs coloridos -->
+    <div class="d-flex flex-column">
+      <div class="d-flex justify-content-between align-items-center mb-1">
+        <span class="text-secondary">Logs (ao vivo)</span>
+        <div class="d-flex gap-2">
+          <button id="btnClearLogs" class="btn btn-sm btn-outline-light">Limpar</button>
+        </div>
+      </div>
+      <div id="logView" class="logpane"></div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>⚡ Mantém numeração e tempos. Linhas em branco preservadas.</span>
+    <span class="text-secondary">Dica: <span class="kbd">Arraste</span> o arquivo para carregar.</span>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById('fileInput');
+    const dropzone = document.getElementById('dropzone');
+    const btnTraduzir = document.getElementById('btnTraduzir');
+    const btnCancelar = document.getElementById('btnCancelar');
+    const btnLimpar = document.getElementById('btnLimpar');
+    const btnBaixar = document.getElementById('btnBaixar');
+    const btnFechar = document.getElementById('btnFechar');
+    const original = document.getElementById('original');
+    const traduzida = document.getElementById('traduzida');
+    const progressBar = document.getElementById('progressBar');
+    const progressTxt = document.getElementById('progressText');
+    const containerEl = document.getElementById('container');
+    const charCountEl = document.getElementById('charCount');
+    const engineGoogleBtn = document.getElementById('engineGoogle');
+    const engineDeepLBtn  = document.getElementById('engineDeepL');
+    const logView = document.getElementById('logView');
+    const btnClearLogs = document.getElementById('btnClearLogs');
+
+    let linhas = [];
+    let dialogFlags = [];
+    let totalDialogs = 0;
+    let controller = null;
+    let emittedLineIndex = 0;
+    let receivedDialogs = 0;
+    let originalName = "";
+    let engineLabelForRun = "Google";
+    let es = null; // EventSource para /logs
+
+    function setProgress(pct, msg){
+      progressBar.style.width = pct.toFixed(1) + '%';
+      progressTxt.textContent = msg;
+    }
+
+    function resizeLayout(){
+      const vh = window.innerHeight;
+      const topH = document.querySelector('.top-bar')?.offsetHeight || 0;
+      const progH = document.getElementById('progressWrap')?.offsetHeight || 0;
+      const footH = document.querySelector('.footer')?.offsetHeight || 0;
+      const gutter = 6;
+      containerEl.style.height = Math.max(160, vh - topH - progH - footH - gutter) + 'px';
+    }
+    window.addEventListener('load', () => { resizeLayout(); refreshEngine(); startLogStream(); });
+    window.addEventListener('resize', resizeLayout);
+
+    // ---- Logs SSE + cores ----
+    function classifyLog(line) {
+      const s = (line || "").toLowerCase();
+      if (/\b(erro|error|exception|traceback|falhou|fail|inval[ií]da|indispon[ií]vel)\b/.test(s)) return 'error';
+      if (/\b(warn|aviso|attention)\b/.test(s)) return 'warn';
+      if (/\b(ok|conclu[ií]da|conclu[ií]do|efetivo|pronto|iniciando|iniciado|iniciada|selecionado)\b/.test(s)) return 'success';
+      return 'info';
+    }
+    function appendLog(line) {
+      const el = document.createElement('div');
+      el.className = 'log-line log-' + classifyLog(line);
+      el.textContent = line; // seguro (sem HTML)
+      logView.appendChild(el);
+      logView.scrollTop = logView.scrollHeight;
+    }
+    function startLogStream(){
+      try { if (es) es.close(); } catch(_){}
+      es = new EventSource('/logs');
+      es.onmessage = (e) => { if (e.data) appendLog(e.data); };
+      es.onerror = () => { /* o browser tenta reconectar sozinho */ };
+    }
+    btnClearLogs.addEventListener('click', () => { logView.innerHTML = ''; });
+
+    // ---- Engine Switch ----
+    function markEngineButtons(code){
+      engineGoogleBtn.classList.remove('active','btn-info');
+      engineDeepLBtn.classList.remove('active','btn-success');
+      engineGoogleBtn.classList.add('btn-outline-info');
+      engineDeepLBtn.classList.add('btn-outline-success');
+      if (code === 'deepl'){
+        engineDeepLBtn.classList.add('active','btn-success'); engineDeepLBtn.classList.remove('btn-outline-success');
+      } else {
+        engineGoogleBtn.classList.add('active','btn-info'); engineGoogleBtn.classList.remove('btn-outline-info');
+      }
+    }
+    async function refreshEngine(){
+      try{
+        const r = await fetch('/engine'); const d = await r.json();
+        markEngineButtons(d.effective_code || d.code || 'google');
+      }catch(e){}
+    }
+    async function chooseEngine(code){
+      engineGoogleBtn.disabled = true; engineDeepLBtn.disabled = true;
+      try{
+        const r = await fetch('/engine', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ engine: code }) });
+        const d = await r.json();
+        if (!r.ok || !d.ok){ alert(d.message || 'Erro ao trocar o motor.'); }
+        markEngineButtons(d.effective_code || d.code || 'google');
+      }catch(_){ alert('Erro de rede ao trocar o motor.'); }
+      finally{ engineGoogleBtn.disabled = false; engineDeepLBtn.disabled = false; }
+    }
+    engineGoogleBtn.addEventListener('click', ()=> chooseEngine('google'));
+    engineDeepLBtn .addEventListener('click', ()=> chooseEngine('deepl'));
+
+    // ---- Contagens ----
+    function shouldTranslateClient(line){
+      const s = line.trim();
+      if (s === "") return false;
+      if (/^\d+$/.test(s)) return false;
+      if (s.includes('-->')) return false;
+      return true;
+    }
+    function computeFlagsAndCounts(){
+      dialogFlags = linhas.map(shouldTranslateClient);
+      totalDialogs = dialogFlags.reduce((acc, v) => acc + (v ? 1 : 0), 0);
+    }
+    function computeApiCharCount(){
+      let total = 0;
+      for (let i = 0; i < linhas.length; i++){
+        if (dialogFlags[i]) total += linhas[i].length;
+      }
+      return total;
+    }
+    function updateCharCount(){
+      charCountEl.textContent = computeApiCharCount().toLocaleString('pt-BR');
+    }
+
+    // ---- Flow ----
+    function resetAll(){
+      original.value = '';
+      traduzida.value = '';
+      linhas = [];
+      dialogFlags = [];
+      totalDialogs = 0;
+      emittedLineIndex = 0;
+      receivedDialogs = 0;
+      originalName = "";
+      setProgress(0, 'Aguardando arquivo…');
+      updateCharCount();
+      resizeLayout();
+    }
+    function computePobFilename(name) {
+      if (!name) return 'traduzida.pob.srt';
+      name = name.split(/[\\/]/).pop();
+      const m = name.match(/^(.*?)(\.(srt|str))$/i);
+      if (m) {
+        const base = m[1];
+        const ext  = m[2].toLowerCase();
+        const normalizedExt = (ext === '.str') ? '.srt' : ext;
+        return `${base}.pob${normalizedExt}`;
+      }
+      return `${name}.pob.srt`;
+    }
+    async function uploadFile(file){
+      const formData = new FormData();
+      formData.append('file', file);
+      await fetch('/upload', { method: 'POST', body: formData });
+      const text = await file.text();
+      linhas = text.split(/\r?\n/);
+      original.value = linhas.join('\n');
+      traduzida.value = '';
+      originalName = file.name || "";
+      computeFlagsAndCounts(); updateCharCount();
+      setProgress(0, `Legenda carregada (${totalDialogs} diálogos). Pronta para traduzir.`);
+      resizeLayout();
+    }
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files[0];
+      if (file) await uploadFile(file);
+    });
+    ['dragenter','dragover'].forEach(evt => dropzone.addEventListener(evt, e=>{e.preventDefault(); dropzone.classList.add('dragover');}));
+    ['dragleave','drop'].forEach(evt => dropzone.addEventListener(evt, e=>{e.preventDefault(); dropzone.classList.remove('dragover');}));
+    dropzone.addEventListener('drop', async (e)=>{
+      const file = e.dataTransfer.files?.[0];
+      if (file) { fileInput.files = e.dataTransfer.files; await uploadFile(file); }
+    });
+
+    // ---- Shutdown (sem console) ----
+    btnFechar.addEventListener('click', async () => {
+      if (!confirm('Deseja realmente fechar o aplicativo?')) return;
+      btnFechar.disabled = true;
+      setProgress(0, 'Encerrando o app...');
+      try { await fetch('/shutdown', { method:'POST' }); } catch(_){}
+      setTimeout(() => { try { window.close(); } catch(_){} }, 800);
+    });
+
+    // ---- Tradução com progresso e motor efetivo ----
+    async function getEffectiveEngineLabel(){
+      try{
+        const r = await fetch('/engine'); const d = await r.json();
+        return d.effective_engine || ((d.code === 'deepl' && d.deepl_ok) ? 'DeepL' : 'Google');
+      }catch(_){ return 'Google'; }
+    }
+    btnTraduzir.addEventListener('click', async () => {
+      if (!linhas.length) { setProgress(0, 'Nenhuma legenda carregada.'); return; }
+      traduzida.value = '';
+      emittedLineIndex = 0;
+      receivedDialogs = 0;
+
+      engineLabelForRun = await getEffectiveEngineLabel();
+      controller = new AbortController();
+      setProgress(0, `Iniciando tradução via ${engineLabelForRun}…`);
+
+      try{
+        const response = await fetch('/traduzir', { method: 'POST', signal: controller.signal });
+        if (!response.ok || !response.body) { setProgress(0, `Erro ao iniciar streaming via ${engineLabelForRun}.`); return; }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        while(true){
+          const { done, value } = await reader.read();
+          if (done) break;
+          const chunk = decoder.decode(value, { stream:true });
+          traduzida.value += chunk;
+
+          for (let i = 0; i < chunk.length; i++){
+            if (chunk[i] === '\n') {
+              if (dialogFlags[emittedLineIndex]) receivedDialogs++;
+              emittedLineIndex = Math.min(emittedLineIndex + 1, dialogFlags.length);
+            }
+          }
+          const pct = Math.min(100, (receivedDialogs / Math.max(1, totalDialogs)) * 100);
+          setProgress(pct, `Traduzindo via ${engineLabelForRun} ${receivedDialogs}/${totalDialogs} diálogos — ${pct.toFixed(1)}%`);
+          traduzida.scrollTop = original.scrollTop;
+        }
+        setProgress(100, `✅ Tradução concluída via ${engineLabelForRun}! (${totalDialogs}/${totalDialogs} diálogos)`);
+      } catch(err){
+        const pct = Math.min(100, (receivedDialogs / Math.max(1, totalDialogs)) * 100);
+        if (err.name === 'AbortError') {
+          setProgress(pct, `Tradução cancelada via ${engineLabelForRun} (${receivedDialogs}/${totalDialogs} diálogos).`);
+        } else {
+          console.error(err);
+          setProgress(pct, `Erro no streaming via ${engineLabelForRun}. Veja os logs.`);
+        }
+      } finally {
+        controller = null;
+      }
+    });
+
+    btnCancelar.addEventListener('click', ()=>{ if(controller) controller.abort(); });
+    btnLimpar.addEventListener('click', resetAll);
+    btnBaixar.addEventListener('click', ()=>{
+      if (!traduzida.value) { setProgress(0, 'Nada para baixar ainda.'); return; }
+      const blob = new Blob([traduzida.value], { type:'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = computePobFilename(originalName); a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    // Sincronia de rolagem
+    original.addEventListener('scroll', ()=> traduzida.scrollTop = original.scrollTop);
+    traduzida.addEventListener('scroll', ()=> original.scrollTop = traduzida.scrollTop);
+  </script>
+</body>
+</html>

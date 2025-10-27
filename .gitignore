@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# venv
+.venv/
+venv/
+
+# Flask
+instance/
+*.sqlite3
+
+# OS
+.DS_Store
+Thumbs.db
+
+#others
+build/

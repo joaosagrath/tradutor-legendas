@@ -1,0 +1,4 @@
+Flask
+deep-translator
+python-dotenv
+deepl  # opcional: necessário apenas se usar o DeepL
